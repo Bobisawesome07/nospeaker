@@ -71,7 +71,8 @@ cd nospeaker
 --external                           play through an external Magic Trackpad
 ```
 
-`--file` reads a UTF-8 text file and plays each non-empty line as a dedicated phase in the full show.
+`--file` reads a UTF-8 text file and plays each non-empty line as a dedicated phase in the full show. The
+phase first shows how many lines have been prepared, then how many have played.
 
 ## 04 / needs
 
