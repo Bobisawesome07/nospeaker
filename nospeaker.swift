@@ -473,6 +473,7 @@ struct LiveState {
     var hz = 0.0, level = 0.0, lastPlay = -9.0
     var f0 = 0.0, f1 = 0.0, f2 = 0.0
     var caption = "", captionStart = 0.0, captionDur = 1.0
+    var filePreparing = false
     var kick = -9.0, snare = -9.0, hat = -9.0
     var step = -1, bar = 0, bars = 4, bpm = 92.0
     var noteRow = -1, noteName = ""
@@ -1025,7 +1026,7 @@ func draw(_ cv: Canvas, _ s: LiveState, _ t: Double) {
     case .heart: drawHeart(cv, s, t)
     case .sweep: drawSweep(cv, s, t)
     case .talk: drawTalk(cv, s, t)
-    case .file: drawTalk(cv, s, t, title: "TEXT FILE")
+    case .file: drawTalk(cv, s, t, title: s.filePreparing ? "PREPARING VOICE" : "TEXT FILE")
     case .sing: drawSing(cv, s, t)
     case .beat, .rap: drawBeat(cv, s, t)
     case .yourTurn: drawYourTurn(cv, s, t)
@@ -1495,10 +1496,15 @@ func show(visuals: Bool, textFile: (name: String, lines: [String])?) {
     if let textFile, !stopRequested && !jumpToCredits {
         enter(.file, 9, "TEXT FILE")
         say("playing text file: \(textFile.name)")
+        caption(textFile.name, seconds: 0.3)
         for (i, line) in textFile.lines.enumerated() {
             if interrupted() { break }
             say("[\(i + 1)/\(textFile.lines.count)] \(line)")
-            talk(render(line), text: line)
+            live { $0.filePreparing = true }
+            caption(line, seconds: 0.3)
+            let frames = render(line)
+            live { $0.filePreparing = false }
+            talk(frames, text: line)
             pause(0.25)
         }
     }
