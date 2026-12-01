@@ -7,6 +7,7 @@
 //   nospeaker                      the show: about a minute and a half, in the terminal
 //   nospeaker "any words"          say something
 //   nospeaker --sweep              a rising tone from 100 Hz to 4 kHz
+//   nospeaker --file story.txt     read and play a text file during the show
 //   options                        --voice <name> (any voice from `say -v '?'`), --dark, --plain, --external
 //
 // How it talks: macOS's own voice (`say`) speaks the line into memory. Every 10 ms, linear prediction finds
@@ -463,7 +464,7 @@ func voiceTones(_ f: Frame) -> [(hz: Double, amp: Double)] {
 
 // MARK: - Live state shared with the screen
 
-enum Scene { case intro, heart, sweep, talk, sing, beat, rap, yourTurn, touch, say, outro }
+enum Scene { case intro, heart, sweep, talk, file, sing, beat, rap, yourTurn, touch, say, outro }
 
 struct LiveState {
     var scene: Scene = .intro
@@ -491,7 +492,7 @@ var liveState = LiveState()
 func live(_ f: (inout LiveState) -> Void) { liveLock.lock(); f(&liveState); liveLock.unlock() }
 func snapshot() -> LiveState { liveLock.lock(); defer { liveLock.unlock() }; return liveState }
 
-let partCount = 10
+var partCount = 10
 /// Moves the show to a new part: what the screen draws, and the part number and name in the status bar.
 func enter(_ scene: Scene, _ part: Int, _ name: String) {
     skipRequested = false
@@ -1024,6 +1025,7 @@ func draw(_ cv: Canvas, _ s: LiveState, _ t: Double) {
     case .heart: drawHeart(cv, s, t)
     case .sweep: drawSweep(cv, s, t)
     case .talk: drawTalk(cv, s, t)
+    case .file: drawTalk(cv, s, t, title: "TEXT FILE")
     case .sing: drawSing(cv, s, t)
     case .beat, .rap: drawBeat(cv, s, t)
     case .yourTurn: drawYourTurn(cv, s, t)
@@ -1144,8 +1146,8 @@ func meter(_ cv: Canvas, y: Int, label: String, value: Double, lo: Double, hi: D
     cv.text(57, y, value > 0 ? String(format: "%5.0f hz", value) : "    -   ", value > 0 ? inkC : dimC)
 }
 
-func drawTalk(_ cv: Canvas, _ s: LiveState, _ t: Double) {
-    cv.text(6, 10, "▸ SPEAKING", inkC, bold: true)
+func drawTalk(_ cv: Canvas, _ s: LiveState, _ t: Double, title: String = "SPEAKING") {
+    cv.text(6, 10, "▸ " + title, inkC, bold: true)
     drawCaption(cv, s, t, y: 11)
     let on = t - s.lastPlay < 0.08
     meter(cv, y: 14, label: "F0", value: on ? s.f0 : 0, lo: 60, hi: 260)
@@ -1432,8 +1434,10 @@ func startKeys() {
 
 // MARK: - The show
 
-func show(visuals: Bool) {
+func show(visuals: Bool, textFile: (name: String, lines: [String])?) {
     let say = { (s: String) in if !visuals { print(s) } }
+    let hasFile = textFile != nil
+    partCount = hasFile ? 11 : 10
     live { $0.started = now() }
     if visuals { takeTerminal(); startKeys(); startRenderer() }
     pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0)
@@ -1487,13 +1491,28 @@ func show(visuals: Bool) {
     if !stopRequested && !jumpToCredits { enter(.yourTurn, 7, "YOUR TURN"); say("“\(turnLine)”"); pause(0.3); talk(voices[turnLine]!, text: turnLine); pause(0.4) }
     // 8. Touch to play.
     if !stopRequested && !jumpToCredits { enter(.touch, 8, "TOUCH TO PLAY"); say("touch the trackpad: slide for pitch (12 s)"); touchToPlay() }
-    // 9. Say anything (only with the screen: it needs typing).
-    if !stopRequested && !jumpToCredits && visuals { enter(.say, 9, "SAY ANYTHING"); sayAnything() }
-    // 10. Outro.
+    // 9. Read a text file and play each non-empty line.
+    if let textFile, !stopRequested && !jumpToCredits {
+        enter(.file, 9, "TEXT FILE")
+        say("playing text file: \(textFile.name)")
+        for (i, line) in textFile.lines.enumerated() {
+            if interrupted() { break }
+            say("[\(i + 1)/\(textFile.lines.count)] \(line)")
+            talk(render(line), text: line)
+            pause(0.25)
+        }
+    }
+    // Say anything (only with the screen: it needs typing).
+    if !stopRequested && !jumpToCredits && visuals {
+        let part = hasFile ? 10 : 9
+        enter(.say, part, "SAY ANYTHING")
+        sayAnything()
+    }
+    // Outro.
     if !stopRequested {
         jumpToCredits = false
         inCredits = true
-        enter(.outro, 10, "OUTRO")
+        enter(.outro, hasFile ? 11 : 10, "OUTRO")
         talk(voices[byeLine] ?? render(byeLine), text: byeLine)
         live { $0.scene = .outro }
         sparkle()
@@ -1549,6 +1568,7 @@ if flag("--help") || flag("-h") {
       nospeaker                         the show (space skips a part, q goes to the end)
       nospeaker "any words"             just say something
       nospeaker --sweep                 a rising tone, 100 Hz to 4 kHz
+      nospeaker --file story.txt        read and play each line in the full show
       --voice Daniel                    any voice from `say -v '?'`
       --dark                            white on black instead of black on white
       --plain                           no visuals
@@ -1568,7 +1588,27 @@ applyTheme(light: !flag("--dark"))
 let plain = flag("--plain")
 let wantsSweep = flag("--sweep")
 preferExternal = flag("--external")
+let textFilePath = option("--file", example: "story.txt")
 if let unknown = args.first(where: { $0.hasPrefix("-") }) { usageError("\"\(unknown)\" isn't an option.") }
+if textFilePath != nil && (wantsSweep || !args.isEmpty) {
+    usageError("--file runs as a phase in the full show, so it can't be combined with --sweep or spoken words.")
+}
+
+let textFile: (name: String, lines: [String])? = textFilePath.map { path in
+    do {
+        let contents = try String(contentsOfFile: path, encoding: .utf8)
+        let lines = contents.components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard !lines.isEmpty else {
+            fail("The file is empty or has no readable text: \(path)", headline: "nospeaker can't read that text file.", code: 64)
+        }
+        return (URL(fileURLWithPath: path).lastPathComponent, lines)
+    } catch {
+        fail("Couldn't read \"\(path)\" as a UTF-8 text file: \(error.localizedDescription)",
+             headline: "nospeaker can't read that text file.", code: 66)
+    }
+}
 
 signal(SIGINT) { _ in requestEnd() }
 signal(SIGTERM) { _ in stopRequested = true }
@@ -1603,7 +1643,7 @@ if wantsSweep || !args.isEmpty {
     }
     let size = terminalSize()
     let visuals = !plain && interactive && size.w >= 80 && size.h >= 24
-    show(visuals: visuals)
+    show(visuals: visuals, textFile: textFile)
 }
 usleep(120_000)
 if let motor { _ = actuatorClose?(motor) }
