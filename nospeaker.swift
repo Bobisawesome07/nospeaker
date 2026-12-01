@@ -474,7 +474,7 @@ struct LiveState {
     var f0 = 0.0, f1 = 0.0, f2 = 0.0
     var caption = "", captionStart = 0.0, captionDur = 1.0
     var filePreparing = false
-    var fileProcessed = 0, fileLineCount = 0
+    var filePrepared = 0, fileProcessed = 0, fileLineCount = 0
     var kick = -9.0, snare = -9.0, hat = -9.0
     var step = -1, bar = 0, bars = 4, bpm = 92.0
     var noteRow = -1, noteName = ""
@@ -1028,9 +1028,11 @@ func draw(_ cv: Canvas, _ s: LiveState, _ t: Double) {
     case .sweep: drawSweep(cv, s, t)
     case .talk: drawTalk(cv, s, t)
     case .file:
-        drawTalk(cv, s, t, title: s.filePreparing ? "PREPARING VOICE" : "TEXT FILE")
-        let progress = s.fileLineCount > 0 ? Double(s.fileProcessed) / Double(s.fileLineCount) : 0
-        cv.text(6, 13, "FILE \(s.fileProcessed)/\(s.fileLineCount) LINES", midC)
+        drawTalk(cv, s, t, title: s.filePreparing ? "PREPARING TEXT" : "TEXT FILE")
+        let completed = s.filePreparing ? s.filePrepared : s.fileProcessed
+        let progress = s.fileLineCount > 0 ? Double(completed) / Double(s.fileLineCount) : 0
+        let stage = s.filePreparing ? "PREPARED" : "PLAYED"
+        cv.text(6, 13, "\(stage) \(completed)/\(s.fileLineCount) LINES", midC)
         cv.text(32, 13, asciiBar(progress, width: 40), bodyC)
     case .sing: drawSing(cv, s, t)
     case .beat, .rap: drawBeat(cv, s, t)
@@ -1500,19 +1502,32 @@ func show(visuals: Bool, textFile: (name: String, lines: [String])?) {
     // 9. Read a text file and play each non-empty line.
     if let textFile, !stopRequested && !jumpToCredits {
         enter(.file, 9, "TEXT FILE")
-        live { $0.fileProcessed = 0; $0.fileLineCount = textFile.lines.count }
-        say("playing text file: \(textFile.name)")
+        live {
+            $0.filePreparing = true
+            $0.filePrepared = 0
+            $0.fileProcessed = 0
+            $0.fileLineCount = textFile.lines.count
+        }
+        say("preparing text file: \(textFile.name)")
         caption(textFile.name, seconds: 0.3)
+        var prepared: [[Frame]] = []
         for (i, line) in textFile.lines.enumerated() {
             if interrupted() { break }
-            say("[\(i + 1)/\(textFile.lines.count)] \(line)")
-            live { $0.filePreparing = true }
+            say("preparing [\(i + 1)/\(textFile.lines.count)]: \(line)")
             caption(line, seconds: 0.3)
-            let frames = render(line)
-            live { $0.filePreparing = false }
-            talk(frames, text: line)
-            if !interrupted() { live { $0.fileProcessed = i + 1 } }
-            pause(0.25)
+            prepared.append(render(line))
+            live { $0.filePrepared = i + 1 }
+        }
+        live { $0.filePreparing = false }
+        say("playing text file: \(textFile.name)")
+        for (i, item) in zip(textFile.lines, prepared).enumerated() {
+            if interrupted() { break }
+            say("[\(i + 1)/\(textFile.lines.count)] \(item.0)")
+            talk(item.1, text: item.0)
+            if !interrupted() {
+                live { $0.fileProcessed = i + 1 }
+                pause(0.25)
+            }
         }
     }
     // Say anything (only with the screen: it needs typing).
