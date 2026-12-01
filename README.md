@@ -64,11 +64,14 @@ cd nospeaker
 ./nospeaker "hello there"            say anything
 ./nospeaker --voice Daniel "hello"   in another macOS voice
 ./nospeaker --sweep                  a rising tone, 100 Hz to 4 kHz
+./nospeaker --file story.txt         add a text-file playback phase to the show
 
 --dark                               white on black
 --plain                              no visuals, plain text
 --external                           play through an external Magic Trackpad
 ```
+
+`--file` reads a UTF-8 text file and plays each non-empty line as a dedicated phase in the full show.
 
 ## 04 / needs
 
